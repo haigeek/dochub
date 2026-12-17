@@ -21,7 +21,7 @@ export function renderMarkdown(
   resolveAsset: (path: string) => string,
 ): RenderedMarkdown {
   const markdown = new MarkdownIt({
-    html: false,
+    html: true,
     linkify: true,
     typographer: true,
     highlight(code, language) {
@@ -100,10 +100,11 @@ export function renderMarkdown(
     slugs: new Map(),
   }
   const rendered = markdown.render(source, environment)
+  const sanitized = DOMPurify.sanitize(rendered, {
+    ADD_ATTR: ['target', 'rel', 'data-doc-path', 'data-doc-anchor'],
+  })
   return {
-    html: DOMPurify.sanitize(rendered, {
-      ADD_ATTR: ['target', 'rel', 'data-doc-path', 'data-doc-anchor'],
-    }),
+    html: resolveRawHTMLImages(sanitized, docPath, resolveAsset),
     headings: environment.headings,
   }
 }
@@ -148,6 +149,25 @@ function decodePath(value: string): string {
   } catch {
     return value
   }
+}
+
+function resolveRawHTMLImages(
+  html: string,
+  docPath: string,
+  resolveAsset: (path: string) => string,
+): string {
+  const template = document.createElement('template')
+  template.innerHTML = html
+  let resolved = false
+  template.content.querySelectorAll<HTMLImageElement>('img[src]').forEach((image) => {
+    const source = image.getAttribute('src')?.trim() ?? ''
+    if (!source || source.startsWith('/') || !isRelativeURL(source)) return
+    // 原始 HTML 图片不会经过 markdown-it 的图片规则，需要单独转为仓库资源地址。
+    image.setAttribute('src', resolveAsset(resolveRelative(docPath, source)))
+    image.setAttribute('loading', 'lazy')
+    resolved = true
+  })
+  return resolved ? template.innerHTML : html
 }
 
 function escapeHtml(value: string): string {
